@@ -34,6 +34,21 @@ def filter_context(df: pd.DataFrame, context: str) -> pd.DataFrame:
     return df[df["context"].astype(str).str.strip() == context]
 
 
+def labeled_rows(df: pd.DataFrame, label: str) -> pd.DataFrame:
+    """その軸のラベルが付いている行だけを返す。列が無ければ空。
+
+    未アノテは「空文字」と「欠損」の両方で来る。ライブ収録は空文字を書き、取り込みは
+    その軸を持たない区間で列ごと空になるので、CSV に読み戻すと欠損になる。片方だけ
+    落とすと、軸を1つしか持たないデータセット（UBFC-Phys のストレスだけ、など）で
+    他の軸に未アノテ行が残る。それを astype(str) すると欠損のまま、あるいは "nan" と
+    いう文字列になり、前者は学習器が NaN で落ち、後者は "nan" という段階を覚えてしまう。
+    """
+    if label not in df.columns:
+        return df.iloc[0:0]
+    values = df[label]
+    return df[values.notna() & (values.astype(str).str.strip() != "")]
+
+
 def build_xy(
     df: pd.DataFrame,
     features: Sequence[str],
@@ -44,9 +59,9 @@ def build_xy(
     if label not in df.columns:
         raise KeyError(f"ラベル列 '{label}' がCSVにありません。")
 
-    labeled = df[df[label].astype(str).str.strip() != ""].copy()
+    labeled = labeled_rows(df, label).copy()
     if labeled.empty:
-        raise ValueError("ラベル付きの行が1件もありません。")
+        raise ValueError(f"'{label}' のラベルが付いた行が1件もありません。")
 
     missing = [c for c in features if c not in labeled.columns]
     if missing:

@@ -18,7 +18,7 @@ import pandas as pd
 
 from .artifact import save_bundle
 from .config import CLIP_COLUMN, TrainConfig
-from .data import build_xy, filter_context, load_frames, to_windows
+from .data import build_xy, filter_context, labeled_rows, load_frames, to_windows
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -76,8 +76,10 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         if target not in df.columns:
             continue
         df_axis = _rows_for_axis(df, cfg, target)
-        if df_axis.empty:
-            continue  # この用途のこの軸にはデータが無い
+        if labeled_rows(df_axis, target).empty:
+            # 列はあるが中身が全部未アノテ、という形で来ることが多い。軸を1つしか持たない
+            # データセット（UBFC-Phys はストレスだけ）では他の3軸がこれになる。
+            continue
         model, score, info = _train_one(df_axis, cfg, target, build_model)
         models[target] = model
         scores[target] = score
