@@ -29,9 +29,24 @@ SVM や Random Forest は1フレーム1行で判定するが、LSTM は時系列
 
 平常時(none)が多数派になるので、svm.py / randomforest.py の class_weight="balanced" と
 揃えて、損失にクラス頻度の逆数の重みを掛ける。
+
+## model.pkl への載せ方: クラスを漬け込まない
+
+pickle はオブジェクトを「クラスのモジュールパス」で記録するので、このクラスをそのまま
+model.pkl に入れると、アプリ側で読むときに algorithms/ を import できず復元できない
+（ModuleNotFoundError: No module named 'algorithms'）。SVM や Random Forest は
+scikit-learn のクラスなので両側にあるが、自作クラスはそうはいかない。
+
+そこで to_artifact() で素のデータに落とす。中身はネットワークを TorchScript にした
+バイト列と、スケーラの統計量とクラス名だけ。training/artifact.py が保存時にこれを呼ぶ。
+重みだけ渡してアプリ側で組み直す手もあるが、それだと同じアーキテクチャの定義が両
+リポジトリに重複し、片方だけ変えたときに静かにズレる。TorchScript なら構造ごと入るので、
+ここを変えてもアプリ側は何もしなくてよい。
 """
 
 from __future__ import annotations
+
+import io
 
 import numpy as np
 import torch
@@ -88,6 +103,25 @@ class LSTMClassifier:
         self._net = _LSTMNet(features.shape[2], len(self.classes_))
         self._train(self._scaled(features), encoded)
         return self
+
+    def to_artifact(self) -> dict:
+        """model.pkl に載せる素のデータ。このクラス自体は漬け込まない。
+
+        アプリ側 (alertness-recognition の classifier/sequence_model.py) が同じ鍵を読む。
+        kind は「素のデータで書かれた時系列モデル」であることの印。
+        """
+        if self._net is None:
+            raise RuntimeError("fit していないモデルは書き出せません。")
+        buffer = io.BytesIO()
+        torch.jit.save(torch.jit.script(self._net.eval()), buffer)
+        return {
+            "kind": "lstm",
+            "window": self.window,
+            "classes": list(self.classes_),
+            "center": self._center,
+            "scale": self._scale,
+            "torchscript": buffer.getvalue(),
+        }
 
     def predict(self, x):
         probabilities = self.predict_proba(x)

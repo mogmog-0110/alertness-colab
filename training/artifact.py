@@ -7,6 +7,15 @@
 window は入力の形。1 ならフレーム単位（SVM/RandomForest 等）、2以上なら直近 window
 フレームの行列（LSTM 等）。列順と同じく、学習と推論で食い違うと静かに壊れるので、
 取り決めを成果物側に一本化する。
+
+## 自作クラスは漬け込まない
+
+pickle はオブジェクトを「クラスのモジュールパス」で記録する。algorithms/ の自作推定器を
+そのまま入れると、アプリ側で読むときに algorithms/ を import できず復元できない。
+scikit-learn 由来のモデルは両側に scikit-learn があるので通るが、自作クラスは通らない。
+
+そこで to_artifact() を持つモデルは、保存時にその戻り値（素のデータ）へ差し替える。
+どう素にするかはアルゴリズム側の責任で、ここは「持っていれば呼ぶ」だけにしておく。
 """
 
 from __future__ import annotations
@@ -14,6 +23,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 import joblib
+
+
+def _serialisable(model: object) -> object:
+    """自作クラスを素のデータへ。to_artifact() を持たないモデルはそのまま。"""
+    to_artifact = getattr(model, "to_artifact", None)
+    return to_artifact() if callable(to_artifact) else model
 
 
 def save_bundle(
@@ -25,7 +40,7 @@ def save_bundle(
 ) -> None:
     joblib.dump(
         {
-            "models": dict(models),
+            "models": {axis: _serialisable(model) for axis, model in models.items()},
             "features": list(features),
             "classes": {axis: list(values) for axis, values in classes.items()},
             "window": int(window),
