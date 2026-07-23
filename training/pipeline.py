@@ -17,8 +17,8 @@ from collections.abc import Callable
 import pandas as pd
 
 from .artifact import save_bundle
-from .config import TrainConfig
-from .data import build_xy, filter_context, load_frames
+from .config import CLIP_COLUMN, TrainConfig
+from .data import build_xy, filter_context, load_frames, to_windows
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -42,14 +42,26 @@ def _train_one(
     # 列名を持たないアプリ側の推論で警告が出る。並び順の取り決めは model.pkl の
     # features（build_xy の戻り値）1つに絞る。
     matrix = x.to_numpy(dtype=float)
+
+    # 入力の形はアルゴリズム側が決める（1ファイル=1アルゴリズムなので、入力の契約も
+    # そのファイルが持つ）。window>1 のモデルには、各行をその行で終わる窓に広げて渡す。
     model = build_model()
+    window = max(1, int(getattr(model, "window", 1)))
+    if window > 1:
+        clips = df.loc[x.index, CLIP_COLUMN] if CLIP_COLUMN in df.columns else None
+        matrix = to_windows(matrix, clips, window)
+
     model.fit(matrix[train_idx], y.iloc[train_idx])
 
     y_true = list(y.iloc[test_idx])
     y_pred = list(model.predict(matrix[test_idx]))
     labels = sorted(set(y_true) | set(y_pred))
     score = scorecard(y_true, y_pred, labels, negative_label="none")
-    return model, score, {"train": len(train_idx), "test": len(test_idx), "features": cols}
+    return (
+        model,
+        score,
+        {"train": len(train_idx), "test": len(test_idx), "features": cols, "window": window},
+    )
 
 
 def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
@@ -59,6 +71,7 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
     scores: dict[str, dict] = {}
     counts: dict[str, dict] = {}
     features: list[str] = []
+    window = 1
     for target in cfg.targets:
         if target not in df.columns:
             continue
@@ -70,17 +83,19 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         scores[target] = score
         counts[target] = {"train": info["train"], "test": info["test"]}
         features = info["features"]
+        window = info["window"]
 
     if not models:
         raise ValueError("学習できる軸がありません（ターゲット列が無い / 用途に該当データ無し）。")
 
     classes = {axis: list(getattr(m, "classes_", [])) for axis, m in models.items()}
-    save_bundle(cfg.out_path, models, features, classes)
+    save_bundle(cfg.out_path, models, features, classes, window)
 
     return {
         "scores": scores,
         "features": features,
         "counts": counts,
         "context": cfg.context,
+        "window": window,
         "artifact": cfg.out_path,
     }

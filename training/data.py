@@ -14,6 +14,7 @@ import glob
 import os
 from collections.abc import Sequence
 
+import numpy as np
 import pandas as pd
 
 from .config import PRESENT_SUFFIX
@@ -61,3 +62,36 @@ def build_xy(
     y = labeled[label].astype(str)
     groups = labeled[group].astype(str) if group in labeled.columns else None
     return x, y, groups, list(x.columns)
+
+
+def _run_starts(clips: Sequence | None, count: int) -> np.ndarray:
+    """各行について、同じクリップの連続区間の先頭行の位置を返す。
+
+    値そのものではなく「連続した並び」で区切る。同じ session_id が離れた場所に現れた
+    場合でも、間を跨いだ窓を作らない方に倒すため（跨ぐと存在しない時間の繋がりを学習する）。
+    """
+    if clips is None or count == 0:
+        return np.zeros(count, dtype=int)
+    values = pd.Series(clips).astype(str).to_numpy()
+    changed = np.concatenate(([True], values[1:] != values[:-1]))
+    boundaries = np.flatnonzero(changed)
+    lengths = np.diff(np.concatenate((boundaries, [count])))
+    return np.repeat(boundaries, lengths)
+
+
+def to_windows(matrix: np.ndarray, clips: Sequence | None, window: int) -> np.ndarray:
+    """各行を「その行で終わる window 行」に広げる。(N, F) → (N, window, F)。
+
+    1行が1サンプルという対応は変わらないので、ラベル・被験者・分割はそのまま使える。
+    クリップの先頭では手前の行が無いので、先頭行を複製して詰める。アプリ側
+    (MLClassifier._sequence) が履歴不足のときにする埋め方と同じにしてある。
+
+    メモリは window 倍に増えるので float32 で持つ。学習の入力としては十分な精度で、
+    倍精度のままだと数十万行 × 数十窓で GB 級になる。
+    """
+    if window <= 1:
+        return matrix
+    rows = matrix.shape[0]
+    offsets = np.arange(window - 1, -1, -1)
+    index = np.arange(rows)[:, None] - offsets[None, :]
+    return matrix[np.maximum(index, _run_starts(clips, rows)[:, None])].astype(np.float32)
