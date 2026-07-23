@@ -37,9 +37,7 @@ _LEVELS = ("none", "low", "medium", "high")
 _RPPG_PRESENT = 0.2  # rPPG の値が出るフレームの割合（実測に合わせている）
 
 # 0..1 に収まらない列。角度・bpm・比率など。これ以外は blendshape なので 0..1 に丸める。
-_UNBOUNDED = frozenset(
-    {"ear_norm", "mar_rel", "pitch_rel", "yaw_rel", "hr_bpm", "hrv_rmssd"}
-)
+_UNBOUNDED = frozenset({"ear_norm", "mar_rel", "pitch_rel", "yaw_rel", "hr_bpm"})
 
 # 何も起きていないときの中立値。ここに無い列は blendshape（0..1）とみなす。
 _DEFAULT_NEUTRAL = 0.1
@@ -52,7 +50,6 @@ _NEUTRAL = {
     "gaze_off_y": 0.01,
     "hr_bpm": 68.0,
     "rppg_quality": 0.7,
-    "hrv_rmssd": 45.0,
 }
 
 # 列ごとのばらつき。ここに無い列は blendshape なのでまとめて小さめにする。
@@ -69,7 +66,6 @@ _SPREAD = {
     "eyeBlinkRight": 0.05,
     "hr_bpm": 2.5,
     "rppg_quality": 0.08,
-    "hrv_rmssd": 6.0,
 }
 
 
@@ -97,9 +93,8 @@ def _center(axis: str, k: int) -> dict:
         center["gaze_off_y"] = 0.04 - 0.010 * k
         center["yaw_rel"] = 12.0 - 3.5 * k
     elif axis == "stress":
-        # 心拍が上がり HRV が下がる。眉とまぶたが緊張する（AU4/AU7）。
+        # 心拍が上がる。眉とまぶたが緊張する（AU4/AU7）。
         center["hr_bpm"] = 68.0 + 7.0 * k
-        center["hrv_rmssd"] = 45.0 - 8.0 * k
         for name in ("browDownLeft", "browDownRight", "eyeSquintLeft", "eyeSquintRight"):
             center[name] = 0.1 + 0.12 * k
     return center

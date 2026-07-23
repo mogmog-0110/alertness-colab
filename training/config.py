@@ -126,3 +126,6 @@ class TrainConfig:
     context_free_axes: tuple[str, ...] = field(default_factory=lambda: CONTEXT_FREE_AXES)
     test_size: float = 0.3
     seed: int = 0
+    # 各特徴量を被験者の安静時からの差にして個人差を吸収する。安静の基準に使うラベル段階。
+    # 空なら中心化しない（生の絶対値で学習）。推論側の安静キャリブと対になる規約。
+    rest_basis: str = "none"

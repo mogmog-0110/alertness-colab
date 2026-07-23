@@ -79,6 +79,34 @@ def build_xy(
     return x, y, groups, list(x.columns)
 
 
+def rest_center(
+    df: pd.DataFrame, cols: Sequence[str], group: str, label: str, basis: str
+) -> pd.DataFrame:
+    """各特徴量を、その被験者の安静時の値からの差にする（個人差の吸収）。
+
+    ストレスや眠気の絶対値には大きな個人差がある（安静時心拍が 58bpm の人と 103bpm の人、
+    もともと眉間にしわがある人とない人）。同じしきい値を全員に当てると、被験者をまたいだ
+    途端に精度が崩れる。そこで各被験者について label==basis（=安静。ストレスなら none）の
+    行の中央値を引き、「その人の平常からどれだけ離れたか」に揃える。
+
+    これは推論側の安静キャリブレーションと同じ意味（起動時の安静姿勢を基準に相対化する）。
+    テスト被験者も自分の安静行で中心化するが、リークではない: 実運用でも各人がキャリブする。
+    basis の行を持たない被験者・列はそのまま（引くものが無いので中心化しない）。
+    """
+    if group not in df.columns or label not in df.columns:
+        return df
+    present = [c for c in cols if c in df.columns]
+    out = df.copy()
+    numeric = out[present].apply(pd.to_numeric, errors="coerce")
+    for _, rows in out.groupby(group):
+        rest = rows[rows[label].astype(str).str.strip() == basis]
+        if rest.empty:
+            continue
+        baseline = numeric.loc[rest.index].median()
+        out.loc[rows.index, present] = numeric.loc[rows.index] - baseline
+    return out
+
+
 def _run_starts(clips: Sequence | None, count: int) -> np.ndarray:
     """各行について、同じクリップの連続区間の先頭行の位置を返す。
 

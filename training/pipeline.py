@@ -18,7 +18,7 @@ import pandas as pd
 
 from .artifact import save_bundle
 from .config import CLIP_COLUMN, TrainConfig
-from .data import build_xy, filter_context, labeled_rows, load_frames, to_windows
+from .data import build_xy, filter_context, labeled_rows, load_frames, rest_center, to_windows
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -33,6 +33,8 @@ def _rows_for_axis(df: pd.DataFrame, cfg: TrainConfig, target: str) -> pd.DataFr
 def _train_one(
     df: pd.DataFrame, cfg: TrainConfig, target: str, build_model: Callable[[], object]
 ) -> tuple[object, dict, dict]:
+    if cfg.rest_basis:
+        df = rest_center(df, cfg.features, cfg.group, target, cfg.rest_basis)
     x, y, groups, cols = build_xy(
         df, cfg.features, target, cfg.group, cfg.optional_features
     )
@@ -91,7 +93,7 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         raise ValueError("学習できる軸がありません（ターゲット列が無い / 用途に該当データ無し）。")
 
     classes = {axis: list(getattr(m, "classes_", [])) for axis, m in models.items()}
-    save_bundle(cfg.out_path, models, features, classes, window)
+    save_bundle(cfg.out_path, models, features, classes, window, bool(cfg.rest_basis))
 
     return {
         "scores": scores,
@@ -99,5 +101,6 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         "counts": counts,
         "context": cfg.context,
         "window": window,
+        "rest_centered": bool(cfg.rest_basis),
         "artifact": cfg.out_path,
     }

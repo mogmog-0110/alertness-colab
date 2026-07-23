@@ -37,6 +37,7 @@ def save_bundle(
     features: Sequence[str],
     classes: Mapping[str, Sequence[str]],
     window: int = 1,
+    rest_centered: bool = False,
 ) -> None:
     joblib.dump(
         {
@@ -44,6 +45,8 @@ def save_bundle(
             "features": list(features),
             "classes": {axis: list(values) for axis, values in classes.items()},
             "window": int(window),
+            # 学習で安静中心化したか。推論側は同じ中心化を通す必要があるので印を残す。
+            "rest_centered": bool(rest_centered),
         },
         path,
     )
