@@ -8,20 +8,52 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+# 段階ラベルの順序。none < low < medium < high。順序尺度の指標を出すときに使う。
+_ORDINAL_STAGES = ("none", "low", "medium", "high")
+
+
+def _ordinal_pairs(
+    y_true: Sequence[str], y_pred: Sequence[str], stages: Sequence[str]
+) -> list[tuple[int, int]]:
+    index = {label: i for i, label in enumerate(stages)}
+    return [
+        (index[t], index[p])
+        for t, p in zip(y_true, y_pred, strict=True)
+        if t in index and p in index
+    ]
+
+
+def ordinal_mae(
+    y_true: Sequence[str], y_pred: Sequence[str], stages: Sequence[str] = _ORDINAL_STAGES
+) -> float | None:
+    """平均で何段ずれたか。段階は順序付きなので、high を medium と間違えるのは1段、none と
+    間違えるのは3段。正解と完全一致だけを見る accuracy より、順序尺度の実力を素直に表す。
+    段階に無いラベルしか無ければ None（順序を測れない）。"""
+    pairs = _ordinal_pairs(y_true, y_pred, stages)
+    return sum(abs(t - p) for t, p in pairs) / len(pairs) if pairs else None
+
+
+def adjacent_accuracy(
+    y_true: Sequence[str], y_pred: Sequence[str], stages: Sequence[str] = _ORDINAL_STAGES
+) -> float | None:
+    """予測が正解の1段以内に収まった割合。隣接の取り違えを許す緩めの正解率。"""
+    pairs = _ordinal_pairs(y_true, y_pred, stages)
+    return sum(1 for t, p in pairs if abs(t - p) <= 1) / len(pairs) if pairs else None
+
 
 def confusion_matrix(
     y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]
 ) -> list[list[int]]:
     index = {label: i for i, label in enumerate(labels)}
     matrix = [[0] * len(labels) for _ in labels]
-    for t, p in zip(y_true, y_pred):
+    for t, p in zip(y_true, y_pred, strict=True):
         matrix[index[t]][index[p]] += 1
     return matrix
 
 
 def _counts(y_true: Sequence[str], y_pred: Sequence[str], label: str) -> tuple[int, int, int]:
     tp = fp = fn = 0
-    for t, p in zip(y_true, y_pred):
+    for t, p in zip(y_true, y_pred, strict=True):
         if p == label and t == label:
             tp += 1
         elif p == label and t != label:
@@ -44,7 +76,7 @@ def precision_recall_f1(
 def accuracy(y_true: Sequence[str], y_pred: Sequence[str]) -> float:
     if not y_true:
         return 0.0
-    return sum(1 for t, p in zip(y_true, y_pred) if t == p) / len(y_true)
+    return sum(1 for t, p in zip(y_true, y_pred, strict=True) if t == p) / len(y_true)
 
 
 def macro_f1(y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]) -> float:
@@ -56,7 +88,7 @@ def macro_f1(y_true: Sequence[str], y_pred: Sequence[str], labels: Sequence[str]
 def false_alarm_rate(
     y_true: Sequence[str], y_pred: Sequence[str], negative_label: str = "awake"
 ) -> float:
-    negatives = [(t, p) for t, p in zip(y_true, y_pred) if t == negative_label]
+    negatives = [(t, p) for t, p in zip(y_true, y_pred, strict=True) if t == negative_label]
     if not negatives:
         return 0.0
     return sum(1 for _, p in negatives if p != negative_label) / len(negatives)
@@ -65,7 +97,7 @@ def false_alarm_rate(
 def miss_rate(
     y_true: Sequence[str], y_pred: Sequence[str], negative_label: str = "awake"
 ) -> float:
-    positives = [(t, p) for t, p in zip(y_true, y_pred) if t != negative_label]
+    positives = [(t, p) for t, p in zip(y_true, y_pred, strict=True) if t != negative_label]
     if not positives:
         return 0.0
     return sum(1 for _, p in positives if p == negative_label) / len(positives)
@@ -85,6 +117,9 @@ def scorecard(
         "macro_f1": macro_f1(y_true, y_pred, labels),
         "false_alarm_rate": false_alarm_rate(y_true, y_pred, negative_label),
         "miss_rate": miss_rate(y_true, y_pred, negative_label),
+        # 段階ラベルなら順序尺度の指標も出す。隣接の取り違えを1段と数えて実力を見る。
+        "ordinal_mae": ordinal_mae(y_true, y_pred),
+        "adjacent_accuracy": adjacent_accuracy(y_true, y_pred),
         "per_class": {
             label: {"precision": p, "recall": r, "f1": f} for label, (p, r, f) in per_class.items()
         },
@@ -97,12 +132,17 @@ def format_scorecard(s: dict) -> str:
         f"samples: {s['n']}",
         f"accuracy: {s['accuracy']:.3f}   macro-F1: {s['macro_f1']:.3f}",
         f"false-alarm: {s['false_alarm_rate']:.3f}   miss: {s['miss_rate']:.3f}",
-        "per-class        precision recall    f1",
     ]
+    if s.get("ordinal_mae") is not None:
+        lines.append(
+            f"ordinal-MAE: {s['ordinal_mae']:.3f}段   "
+            f"adjacent-acc(±1段): {s['adjacent_accuracy']:.3f}"
+        )
+    lines.append("per-class        precision recall    f1")
     for label in s["labels"]:
         c = s["per_class"][label]
         lines.append(f"  {label:14} {c['precision']:.3f}    {c['recall']:.3f}   {c['f1']:.3f}")
     lines.append("confusion (rows=true / cols=pred): " + ", ".join(s["labels"]))
-    for label, row in zip(s["labels"], s["confusion"]):
+    for label, row in zip(s["labels"], s["confusion"], strict=True):
         lines.append(f"  {label:14} " + " ".join(f"{v:5d}" for v in row))
     return "\n".join(lines)
