@@ -82,16 +82,21 @@ DEFAULT_FEATURES = (
     "mouthUpperUpRight",
     "noseSneerLeft",
     "noseSneerRight",
-    # rPPG（カメラからの心拍）。OPTIONAL_FEATURES にも入れてある。
+    # rPPG（カメラからの心拍）。hr_bpm は品質しきい値を通ればフレームによらず出るので、
+    # 欠損の有無がラベルと相関しない。hrv_rmssd は入れない: 良質で安定した窓でしか出ず、
+    # その「良質さ」は静止していること＝低ストレスと強く相関する。欠損フラグ hrv_rmssd_present
+    # がラベルをほぼ言い当ててしまい、モデルが心拍や表情ではなく「HRVが測れたか」という
+    # ショートカットを学習する。hr_bpm が上昇という本物の手がかりを担うので、HRV は外す。
+    # rppg_quality は品質そのもので、静止/体動の情報として意味があるので残す。
+    # HRV の推定が体動下でも安定するよう改善したら、ここと OPTIONAL_FEATURES に戻す。
     "hr_bpm",
     "rppg_quality",
-    "hrv_rmssd",
 )
 
 # 欠けるのが普通の列。rPPG は信号品質のしきい値を通らないと値が出ず、実測では
 # 全フレームの2割ほどしか埋まらない。0 で埋めるだけだと「心拍0bpm」という実在しない
 # 値を学習してしまうので、<列名>_present を足して「欠けていた」ことも特徴として渡す。
-OPTIONAL_FEATURES = ("hr_bpm", "rppg_quality", "hrv_rmssd")
+OPTIONAL_FEATURES = ("hr_bpm", "rppg_quality")
 
 # 正準ラベルは4軸。軸ごとに1モデルを学習する。CSVに無い軸は自動で飛ばすので、
 # 一部の軸しか持たないデータでも該当軸だけ学習できる。
