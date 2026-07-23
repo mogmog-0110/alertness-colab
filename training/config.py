@@ -12,32 +12,76 @@ PRESENT_SUFFIX = "_present"
 CLIP_COLUMN = "session_id"
 
 # アプリ推論時に出せる列だけを既定にする。学習と推論で列がズレると壊れるため。
-# 幾何はキャリブで個人差を吸収した相対値を使う（生の pitch/yaw は ±180 を跨いで
-# 折り返すので学習に入れない）。normalize_version は取り違え防止の目印で特徴ではない。
+# 幾何はキャリブで個人差を吸収した相対値を使う。生の値（gaze_x, head_x, pitch など）は
+# CSV に入っているが、人と設置環境ごとに原点が違うので既定には入れない（生の pitch/yaw は
+# ±180 を跨いで折り返す問題もある）。使うなら基準を決めて相対化した列を足す。
+# normalize_version は取り違え防止の目印で特徴ではない。
 DEFAULT_FEATURES = (
-    # 幾何（目・口・頭部・視線）
+    # 幾何（目・口・頭部・視線）。gaze_off は水平、gaze_off_y は垂直のズレ。
+    # 手元やスマホを見下ろす動きは頭を動かさずに起きるので、pitch_rel では取れない。
     "ear_norm",
     "mar_rel",
     "pitch_rel",
     "yaw_rel",
     "gaze_off",
-    # 瞬き・あくび
-    "jawOpen",
-    "eyeBlinkLeft",
-    "eyeBlinkRight",
-    # 表情。FACS の AU に対応する blendshape で、browDown=AU4, eyeSquint=AU7,
-    # mouthPress=AU24, mouthFrown=AU15, cheekSquint=AU6。ストレスの手がかりになる。
+    "gaze_off_y",
+    # 表情・視線の blendshape。MediaPipe が 0..1 に正規化した値で、人によらず尺度が
+    # そろっているのでそのまま使える。一部は FACS の AU に対応する:
+    # browDown=AU4, browInnerUp=AU1, browOuterUp=AU2, eyeSquint=AU7, cheekSquint=AU6,
+    # mouthPress=AU24, mouthFrown=AU15, mouthStretch=AU20, noseSneer=AU9。
+    # eyeLook* は視線の向きで、幾何の gaze_off とは別経路の手がかりになる。
+    # _neutral（無表情の度合い）は他の値から決まる冗長な列なので入れない。
     "browDownLeft",
     "browDownRight",
     "browInnerUp",
-    "eyeSquintLeft",
-    "eyeSquintRight",
-    "mouthPressLeft",
-    "mouthPressRight",
-    "mouthFrownLeft",
-    "mouthFrownRight",
+    "browOuterUpLeft",
+    "browOuterUpRight",
+    "cheekPuff",
     "cheekSquintLeft",
     "cheekSquintRight",
+    "eyeBlinkLeft",
+    "eyeBlinkRight",
+    "eyeLookDownLeft",
+    "eyeLookDownRight",
+    "eyeLookInLeft",
+    "eyeLookInRight",
+    "eyeLookOutLeft",
+    "eyeLookOutRight",
+    "eyeLookUpLeft",
+    "eyeLookUpRight",
+    "eyeSquintLeft",
+    "eyeSquintRight",
+    "eyeWideLeft",
+    "eyeWideRight",
+    "jawForward",
+    "jawLeft",
+    "jawOpen",
+    "jawRight",
+    "mouthClose",
+    "mouthDimpleLeft",
+    "mouthDimpleRight",
+    "mouthFrownLeft",
+    "mouthFrownRight",
+    "mouthFunnel",
+    "mouthLeft",
+    "mouthLowerDownLeft",
+    "mouthLowerDownRight",
+    "mouthPressLeft",
+    "mouthPressRight",
+    "mouthPucker",
+    "mouthRight",
+    "mouthRollLower",
+    "mouthRollUpper",
+    "mouthShrugLower",
+    "mouthShrugUpper",
+    "mouthSmileLeft",
+    "mouthSmileRight",
+    "mouthStretchLeft",
+    "mouthStretchRight",
+    "mouthUpperUpLeft",
+    "mouthUpperUpRight",
+    "noseSneerLeft",
+    "noseSneerRight",
     # rPPG（カメラからの心拍）。OPTIONAL_FEATURES にも入れてある。
     "hr_bpm",
     "rppg_quality",
