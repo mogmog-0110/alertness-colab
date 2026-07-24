@@ -19,7 +19,7 @@ import pandas as pd
 from .artifact import save_bundle
 from .config import CLIP_COLUMN, TrainConfig
 from .data import build_xy, filter_context, labeled_rows, load_frames, rest_center, to_windows
-from .labels import COLLAPSE_SCHEMES, collapse_series
+from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -62,7 +62,8 @@ def _train_one(
     y_true = list(y.iloc[test_idx])
     y_pred = list(model.predict(matrix[test_idx]))
     labels = sorted(set(y_true) | set(y_pred))
-    score = scorecard(y_true, y_pred, labels, negative_label=negative)
+    order = scheme_order(cfg.label_collapse)
+    score = scorecard(y_true, y_pred, labels, negative_label=negative, stages=order)
     return (
         model,
         score,

@@ -24,7 +24,7 @@ import pandas as pd
 
 from .config import CLIP_COLUMN, TrainConfig
 from .data import build_xy, labeled_rows, load_frames, rest_center, to_windows
-from .labels import COLLAPSE_SCHEMES, collapse_series
+from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
 
 
@@ -110,6 +110,7 @@ def leave_one_subject_out(
         clip_pred.extend(c_pred)
 
     negative = COLLAPSE_SCHEMES.get(cfg.label_collapse, {}).get("none", "none")
+    order = scheme_order(cfg.label_collapse)
     frame_labels = sorted(set(frame_true) | set(frame_pred))
     clip_labels = sorted(set(clip_true) | set(clip_pred))
     return {
@@ -117,8 +118,8 @@ def leave_one_subject_out(
         "subjects": subjects,
         "collapse": cfg.label_collapse or "4段階",
         "per_subject": per_subject,
-        "frame": scorecard(frame_true, frame_pred, frame_labels, negative),
-        "clip": scorecard(clip_true, clip_pred, clip_labels, negative),
+        "frame": scorecard(frame_true, frame_pred, frame_labels, negative, order),
+        "clip": scorecard(clip_true, clip_pred, clip_labels, negative, order),
         "missing_class_folds": missing_class,
         "rest_centered": bool(cfg.rest_basis),
     }
