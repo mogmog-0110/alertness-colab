@@ -129,3 +129,6 @@ class TrainConfig:
     # 各特徴量を被験者の安静時からの差にして個人差を吸収する。安静の基準に使うラベル段階。
     # 空なら中心化しない（生の絶対値で学習）。推論側の安静キャリブと対になる規約。
     rest_basis: str = "none"
+    # 段階ラベルの束ね方（training/labels.py の名前）。空なら4段階そのまま。
+    # "binary"=落ち着き/上昇、"coarse3"=none/中/high。用途に合わせて粒度を変える。
+    label_collapse: str = ""

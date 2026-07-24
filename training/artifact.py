@@ -38,6 +38,7 @@ def save_bundle(
     classes: Mapping[str, Sequence[str]],
     window: int = 1,
     rest_centered: bool = False,
+    label_collapse: str = "",
 ) -> None:
     joblib.dump(
         {
@@ -47,6 +48,9 @@ def save_bundle(
             "window": int(window),
             # 学習で安静中心化したか。推論側は同じ中心化を通す必要があるので印を残す。
             "rest_centered": bool(rest_centered),
+            # 段階を束ねて学習したか（空なら4段階）。束ねた model.pkl は予測ラベルが
+            # calm/elevated 等になるので、アプリで動かすには段階→Level の対応付けが要る。
+            "label_collapse": str(label_collapse),
         },
         path,
     )

@@ -24,9 +24,8 @@ import pandas as pd
 
 from .config import CLIP_COLUMN, TrainConfig
 from .data import build_xy, labeled_rows, load_frames, rest_center, to_windows
+from .labels import COLLAPSE_SCHEMES, collapse_series
 from .metrics import scorecard
-
-_NEGATIVE = "none"
 
 
 def _matrix(x: pd.DataFrame, df: pd.DataFrame, window: int) -> np.ndarray:
@@ -89,6 +88,8 @@ def leave_one_subject_out(
         opt = cfg.optional_features
         x_tr, y_tr, _, _ = build_xy(train_df, cfg.features, target, cfg.group, opt)
         x_te, y_te, _, _ = build_xy(test_df, cfg.features, target, cfg.group, opt)
+        y_tr = collapse_series(y_tr, cfg.label_collapse)  # 束ねる（空なら素通し）
+        y_te = collapse_series(y_te, cfg.label_collapse)
 
         absent = sorted(set(y_te) - set(y_tr))
         if absent:
@@ -108,14 +109,16 @@ def leave_one_subject_out(
         clip_true.extend(c_true)
         clip_pred.extend(c_pred)
 
+    negative = COLLAPSE_SCHEMES.get(cfg.label_collapse, {}).get("none", "none")
     frame_labels = sorted(set(frame_true) | set(frame_pred))
     clip_labels = sorted(set(clip_true) | set(clip_pred))
     return {
         "target": target,
         "subjects": subjects,
+        "collapse": cfg.label_collapse or "4段階",
         "per_subject": per_subject,
-        "frame": scorecard(frame_true, frame_pred, frame_labels, _NEGATIVE),
-        "clip": scorecard(clip_true, clip_pred, clip_labels, _NEGATIVE),
+        "frame": scorecard(frame_true, frame_pred, frame_labels, negative),
+        "clip": scorecard(clip_true, clip_pred, clip_labels, negative),
         "missing_class_folds": missing_class,
         "rest_centered": bool(cfg.rest_basis),
     }
@@ -127,6 +130,7 @@ def format_crossval(result: dict) -> str:
 
     lines = [
         f"target: {result['target']}   被験者: {len(result['subjects'])}人"
+        f"   段階: {result.get('collapse', '4段階')}"
         f"   安静中心化: {'あり' if result['rest_centered'] else 'なし'}",
         "被験者別のフレーム正解率:",
     ]

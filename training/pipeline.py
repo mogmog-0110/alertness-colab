@@ -19,6 +19,7 @@ import pandas as pd
 from .artifact import save_bundle
 from .config import CLIP_COLUMN, TrainConfig
 from .data import build_xy, filter_context, labeled_rows, load_frames, rest_center, to_windows
+from .labels import COLLAPSE_SCHEMES, collapse_series
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -34,10 +35,13 @@ def _train_one(
     df: pd.DataFrame, cfg: TrainConfig, target: str, build_model: Callable[[], object]
 ) -> tuple[object, dict, dict]:
     if cfg.rest_basis:
+        # 束ねる前の元ラベル(none)で安静基準を取ってから中心化する。
         df = rest_center(df, cfg.features, cfg.group, target, cfg.rest_basis)
     x, y, groups, cols = build_xy(
         df, cfg.features, target, cfg.group, cfg.optional_features
     )
+    y = collapse_series(y, cfg.label_collapse)  # 段階を束ねる（空なら素通し）
+    negative = COLLAPSE_SCHEMES.get(cfg.label_collapse, {}).get("none", "none")
     train_idx, test_idx = split_indices(x, y, groups, cfg.test_size, cfg.seed)
 
     # 学習も推論も numpy 配列で渡す。DataFrame で学習すると列名がモデルに焼き付き、
@@ -58,7 +62,7 @@ def _train_one(
     y_true = list(y.iloc[test_idx])
     y_pred = list(model.predict(matrix[test_idx]))
     labels = sorted(set(y_true) | set(y_pred))
-    score = scorecard(y_true, y_pred, labels, negative_label="none")
+    score = scorecard(y_true, y_pred, labels, negative_label=negative)
     return (
         model,
         score,
@@ -93,7 +97,9 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         raise ValueError("学習できる軸がありません（ターゲット列が無い / 用途に該当データ無し）。")
 
     classes = {axis: list(getattr(m, "classes_", [])) for axis, m in models.items()}
-    save_bundle(cfg.out_path, models, features, classes, window, bool(cfg.rest_basis))
+    save_bundle(
+        cfg.out_path, models, features, classes, window, bool(cfg.rest_basis), cfg.label_collapse
+    )
 
     return {
         "scores": scores,
@@ -102,5 +108,6 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         "context": cfg.context,
         "window": window,
         "rest_centered": bool(cfg.rest_basis),
+        "label_collapse": cfg.label_collapse,
         "artifact": cfg.out_path,
     }
