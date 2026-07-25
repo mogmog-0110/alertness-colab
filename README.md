@@ -117,16 +117,36 @@ def build():
 
 ### 4. 学習してモデルを作る
 
-ノートを上から実行すると、眠気・よそ見の2軸それぞれで1モデルを学習し、
+ノートを上から実行すると、CSV にラベルのある軸それぞれで1モデルを学習し、
 軸ごとの採点表（accuracy・混同行列など）を表示して `model.pkl` を書き出す。
-2軸のモデルと、使った特徴量の列順を1ファイルに同梱する。
+軸ごとのモデルと、使った特徴量の列順を1ファイルに同梱する。
+
+`TrainConfig` の主なつまみ（実データで詰めた既定）:
+
+- **`rest_basis='none'`（安静中心化）** — 各特徴量を被験者の安静(none)行からの差にして
+  個人差を吸収する。安静時の心拍や表情には大きな個人差があり、絶対値のまま学習すると
+  被験者をまたいだ途端に精度が崩れる。推論側のキャリブと対になる（`training/data.py`）。
+- **`label_collapse`（段階の束ね方）** — 4段階は信号に対して細かすぎることがある。
+  `'binary'`（落ち着き / 上昇）に束ねると、運転支援の「上がっているか否か」に直結し精度も
+  上がる。`''`=4段階、`'coarse3'`=none/中/high（`training/labels.py`）。
+- **ストレスは EDA ラベルを使う** — target を `label_stress_eda`、`label_collapse='binary'`。
+  本体の `relabel_ubfc_eda.py` が EDA から付ける、時間変化を持つラベル。実験プロトコルから
+  写した `label_stress` より被験者独立で macro-F1 が明確に高い（本体 docs/annotation-guide 参照）。
+
+### 手法を同じ条件で比べる（被験者独立の交差検証）
+
+`training/crossval.py` の `leave_one_subject_out` が、被験者を1人ずつ抜いて残りで学習し
+抜いた人で評価する。同じ人のフレームが学習と評価に混ざらないので、フレーム単位の
+ランダム分割で出るような過大評価にならない。SVM・RandomForest・LSTM を同じ関数に通して
+比べられる（ノートの比較セル参照）。フレーム単位とクリップ単位（多数決）の両方を出す。
 
 ### 5. モデルをアプリ側に置く
 
-- できた `model.pkl` を本体 alertness-recognition の `models/` に置く。
-- 本体は同梱された特徴量の列順どおりに並べて `predict` する。
-- ※本体側でこの `model.pkl` を読み込む判定器（ルールベースと差し替えるML判定器）の配線は今後。
-  いまはモデル生成まで。
+- できた `model.pkl` を本体 alertness-recognition の `models/` に置き、config の
+  `policy.type: ml` / `model_path` で指す。本体の `MLClassifier` が読んで判定する。
+- 成果物には特徴量の列順・窓長(LSTM用)・安静中心化の有無を同梱し、本体はそれに従う。
+- ※段階を束ねた model.pkl（予測が calm/elevated 等になる）をアプリで動かすには、
+  束ねた段階→Level の対応付けが別途要る。`label_collapse` は model.pkl に記録済み。
 
 ## 構成
 
