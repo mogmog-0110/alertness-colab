@@ -23,7 +23,14 @@ import numpy as np
 import pandas as pd
 
 from .config import CLIP_COLUMN, TrainConfig
-from .data import build_xy, labeled_rows, load_frames, rest_center, to_windows
+from .data import (
+    add_temporal_features,
+    build_xy,
+    labeled_rows,
+    load_frames,
+    rest_center,
+    to_windows,
+)
 from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
 
@@ -85,9 +92,12 @@ def leave_one_subject_out(
             train_df = rest_center(train_df, cfg.features, cfg.group, target, cfg.rest_basis)
             test_df = rest_center(test_df, cfg.features, cfg.group, target, cfg.rest_basis)
 
+        # 時系列特徴は各フォールドで別々に足す（クリップ境界内なので被験者を跨がない）。
+        train_df, feats = add_temporal_features(train_df, cfg.features, cfg.temporal_window)
+        test_df, _ = add_temporal_features(test_df, cfg.features, cfg.temporal_window)
         opt = cfg.optional_features
-        x_tr, y_tr, _, _ = build_xy(train_df, cfg.features, target, cfg.group, opt)
-        x_te, y_te, _, _ = build_xy(test_df, cfg.features, target, cfg.group, opt)
+        x_tr, y_tr, _, _ = build_xy(train_df, feats, target, cfg.group, opt)
+        x_te, y_te, _, _ = build_xy(test_df, feats, target, cfg.group, opt)
         y_tr = collapse_series(y_tr, cfg.label_collapse)  # 束ねる（空なら素通し）
         y_te = collapse_series(y_te, cfg.label_collapse)
 

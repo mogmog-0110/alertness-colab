@@ -132,3 +132,6 @@ class TrainConfig:
     # 段階ラベルの束ね方（training/labels.py の名前）。空なら4段階そのまま。
     # "binary"=落ち着き/上昇、"coarse3"=none/中/high。用途に合わせて粒度を変える。
     label_collapse: str = ""
+    # 時系列特徴の窓幅[フレーム]。0/1 なら足さない。2以上で各特徴にクリップ内の移動統計
+    # （既定は平均と標準偏差）を足し、SVM/RF でも時間情報を使えるようにする。
+    temporal_window: int = 0

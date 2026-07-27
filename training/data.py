@@ -17,7 +17,7 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from .config import PRESENT_SUFFIX
+from .config import CLIP_COLUMN, PRESENT_SUFFIX
 
 
 def load_frames(data_dir: str) -> pd.DataFrame:
@@ -47,6 +47,50 @@ def labeled_rows(df: pd.DataFrame, label: str) -> pd.DataFrame:
         return df.iloc[0:0]
     values = df[label]
     return df[values.notna() & (values.astype(str).str.strip() != "")]
+
+
+def add_temporal_features(
+    df: pd.DataFrame,
+    features: Sequence[str],
+    window: int,
+    clip_col: str = CLIP_COLUMN,
+    stats: Sequence[str] = ("mean", "std"),
+) -> tuple[pd.DataFrame, list[str]]:
+    """各特徴に、クリップ内の時間窓の統計量を列として足す。拡張後の特徴量列名も返す。
+
+    眠気・ストレスの手がかりは本質的に時系列量（PERCLOS＝閉眼の割合、瞬きの頻度、心拍の
+    上昇傾向）なので、1フレームだけ見るより窓の統計を渡すと、フラットなモデル（SVM/RF）でも
+    時間情報を使える。LSTM のように窓を丸ごと渡さず、統計に畳んで1行に足すので推論も軽い。
+
+    生体信号の列（hr_bpm 等）は大半のフレームで欠損する。窓内に値があればそれで統計を取り
+    （min_periods）、全欠損の窓だけ NaN を残す。この NaN は後段の build_xy が 0 で埋めるので、
+    時系列特徴を build_xy に通す限り学習器へ NaN は渡らない。生体信号を混ぜたとき時系列特徴で
+    NaN が出て SVM が落ちるのは、この経路を通さず生の NaN を渡していたのが原因。
+
+    窓はクリップ（session_id）の境界を跨がない。跨ぐと別の録画の値が混ざる。
+    """
+    if window <= 1:
+        return df, list(features)
+    present = [c for c in features if c in df.columns]
+    keys = df[clip_col] if clip_col in df.columns else pd.Series(0, index=df.index)
+    numeric = df[present].apply(pd.to_numeric, errors="coerce")
+    grouped = numeric.groupby(keys, sort=False)
+
+    added = [df]
+    new_features = list(features)
+    for stat in stats:
+        if stat == "mean":
+            rolled = grouped.transform(lambda s: s.rolling(window, min_periods=1).mean())
+        elif stat == "std":
+            rolled = grouped.transform(lambda s: s.rolling(window, min_periods=2).std())
+        elif stat == "delta":
+            rolled = grouped.transform(lambda s, w=window: s - s.shift(w - 1))
+        else:
+            raise ValueError(f"未知の時系列統計 '{stat}'。mean/std/delta のいずれか。")
+        rolled = rolled.rename(columns={c: f"{c}__{stat}{window}" for c in present})
+        added.append(rolled)
+        new_features.extend(rolled.columns)
+    return pd.concat(added, axis=1), new_features
 
 
 def build_xy(

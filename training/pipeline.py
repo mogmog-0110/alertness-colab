@@ -18,7 +18,15 @@ import pandas as pd
 
 from .artifact import save_bundle
 from .config import CLIP_COLUMN, TrainConfig
-from .data import build_xy, filter_context, labeled_rows, load_frames, rest_center, to_windows
+from .data import (
+    add_temporal_features,
+    build_xy,
+    filter_context,
+    labeled_rows,
+    load_frames,
+    rest_center,
+    to_windows,
+)
 from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
 from .splits import split_indices
@@ -37,8 +45,11 @@ def _train_one(
     if cfg.rest_basis:
         # 束ねる前の元ラベル(none)で安静基準を取ってから中心化する。
         df = rest_center(df, cfg.features, cfg.group, target, cfg.rest_basis)
+    # 時系列特徴は中心化の後に足す（安静基準は元の特徴で取る）。build_xy に通すので
+    # 生体信号由来の NaN は 0 で埋まる。空なら features のまま。
+    df, features = add_temporal_features(df, cfg.features, cfg.temporal_window)
     x, y, groups, cols = build_xy(
-        df, cfg.features, target, cfg.group, cfg.optional_features
+        df, features, target, cfg.group, cfg.optional_features
     )
     y = collapse_series(y, cfg.label_collapse)  # 段階を束ねる（空なら素通し）
     negative = COLLAPSE_SCHEMES.get(cfg.label_collapse, {}).get("none", "none")
