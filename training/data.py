@@ -14,7 +14,6 @@ import glob
 import os
 from collections.abc import Sequence
 
-import numpy as np
 import pandas as pd
 
 from .config import CLIP_COLUMN, PRESENT_SUFFIX
@@ -59,13 +58,12 @@ def add_temporal_features(
     """各特徴に、クリップ内の時間窓の統計量を列として足す。拡張後の特徴量列名も返す。
 
     眠気・ストレスの手がかりは本質的に時系列量（PERCLOS＝閉眼の割合、瞬きの頻度、心拍の
-    上昇傾向）なので、1フレームだけ見るより窓の統計を渡すと、フラットなモデル（SVM/RF）でも
-    時間情報を使える。LSTM のように窓を丸ごと渡さず、統計に畳んで1行に足すので推論も軽い。
+    上昇傾向）なので、1フレームだけ見るより窓の統計を渡すと、フラットなモデル（SVM 等）でも
+    時間情報を使える。窓を丸ごと渡さず統計に畳んで1行に足すので、推論も軽い。
 
     生体信号の列（hr_bpm 等）は大半のフレームで欠損する。窓内に値があればそれで統計を取り
     （min_periods）、全欠損の窓だけ NaN を残す。この NaN は後段の build_xy が 0 で埋めるので、
-    時系列特徴を build_xy に通す限り学習器へ NaN は渡らない。生体信号を混ぜたとき時系列特徴で
-    NaN が出て SVM が落ちるのは、この経路を通さず生の NaN を渡していたのが原因。
+    時系列特徴も build_xy に通して学習器へ NaN を渡さないようにする。
 
     窓はクリップ（session_id）の境界を跨がない。跨ぐと別の録画の値が混ざる。
     """
@@ -149,36 +147,3 @@ def rest_center(
         baseline = numeric.loc[rest.index].median()
         out.loc[rows.index, present] = numeric.loc[rows.index] - baseline
     return out
-
-
-def _run_starts(clips: Sequence | None, count: int) -> np.ndarray:
-    """各行について、同じクリップの連続区間の先頭行の位置を返す。
-
-    値そのものではなく「連続した並び」で区切る。同じ session_id が離れた場所に現れた
-    場合でも、間を跨いだ窓を作らない方に倒すため（跨ぐと存在しない時間の繋がりを学習する）。
-    """
-    if clips is None or count == 0:
-        return np.zeros(count, dtype=int)
-    values = pd.Series(clips).astype(str).to_numpy()
-    changed = np.concatenate(([True], values[1:] != values[:-1]))
-    boundaries = np.flatnonzero(changed)
-    lengths = np.diff(np.concatenate((boundaries, [count])))
-    return np.repeat(boundaries, lengths)
-
-
-def to_windows(matrix: np.ndarray, clips: Sequence | None, window: int) -> np.ndarray:
-    """各行を「その行で終わる window 行」に広げる。(N, F) → (N, window, F)。
-
-    1行が1サンプルという対応は変わらないので、ラベル・被験者・分割はそのまま使える。
-    クリップの先頭では手前の行が無いので、先頭行を複製して詰める。アプリ側
-    (MLClassifier._sequence) が履歴不足のときにする埋め方と同じにしてある。
-
-    メモリは window 倍に増えるので float32 で持つ。学習の入力としては十分な精度で、
-    倍精度のままだと数十万行 × 数十窓で GB 級になる。
-    """
-    if window <= 1:
-        return matrix
-    rows = matrix.shape[0]
-    offsets = np.arange(window - 1, -1, -1)
-    index = np.arange(rows)[:, None] - offsets[None, :]
-    return matrix[np.maximum(index, _run_starts(clips, rows)[:, None])].astype(np.float32)

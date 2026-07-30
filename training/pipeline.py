@@ -17,7 +17,7 @@ from collections.abc import Callable
 import pandas as pd
 
 from .artifact import save_bundle
-from .config import CLIP_COLUMN, TrainConfig
+from .config import TrainConfig
 from .data import (
     add_temporal_features,
     build_xy,
@@ -25,7 +25,6 @@ from .data import (
     labeled_rows,
     load_frames,
     rest_center,
-    to_windows,
 )
 from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
@@ -60,14 +59,7 @@ def _train_one(
     # features（build_xy の戻り値）1つに絞る。
     matrix = x.to_numpy(dtype=float)
 
-    # 入力の形はアルゴリズム側が決める（1ファイル=1アルゴリズムなので、入力の契約も
-    # そのファイルが持つ）。window>1 のモデルには、各行をその行で終わる窓に広げて渡す。
     model = build_model()
-    window = max(1, int(getattr(model, "window", 1)))
-    if window > 1:
-        clips = df.loc[x.index, CLIP_COLUMN] if CLIP_COLUMN in df.columns else None
-        matrix = to_windows(matrix, clips, window)
-
     model.fit(matrix[train_idx], y.iloc[train_idx])
 
     y_true = list(y.iloc[test_idx])
@@ -78,7 +70,7 @@ def _train_one(
     return (
         model,
         score,
-        {"train": len(train_idx), "test": len(test_idx), "features": cols, "window": window},
+        {"train": len(train_idx), "test": len(test_idx), "features": cols},
     )
 
 
@@ -89,7 +81,6 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
     scores: dict[str, dict] = {}
     counts: dict[str, dict] = {}
     features: list[str] = []
-    window = 1
     for target in cfg.targets:
         if target not in df.columns:
             continue
@@ -103,22 +94,18 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         scores[target] = score
         counts[target] = {"train": info["train"], "test": info["test"]}
         features = info["features"]
-        window = info["window"]
 
     if not models:
         raise ValueError("学習できる軸がありません（ターゲット列が無い / 用途に該当データ無し）。")
 
     classes = {axis: list(getattr(m, "classes_", [])) for axis, m in models.items()}
-    save_bundle(
-        cfg.out_path, models, features, classes, window, bool(cfg.rest_basis), cfg.label_collapse
-    )
+    save_bundle(cfg.out_path, models, features, classes, bool(cfg.rest_basis), cfg.label_collapse)
 
     return {
         "scores": scores,
         "features": features,
         "counts": counts,
         "context": cfg.context,
-        "window": window,
         "rest_centered": bool(cfg.rest_basis),
         "label_collapse": cfg.label_collapse,
         "artifact": cfg.out_path,

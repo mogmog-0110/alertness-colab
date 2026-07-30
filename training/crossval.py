@@ -29,18 +29,9 @@ from .data import (
     labeled_rows,
     load_frames,
     rest_center,
-    to_windows,
 )
 from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
-
-
-def _matrix(x: pd.DataFrame, df: pd.DataFrame, window: int) -> np.ndarray:
-    matrix = x.to_numpy(dtype=float)
-    if window <= 1:
-        return matrix
-    clips = df.loc[x.index, CLIP_COLUMN] if CLIP_COLUMN in df.columns else None
-    return to_windows(matrix, clips, window)
 
 
 def _majority(values: Sequence[str]) -> str:
@@ -107,9 +98,8 @@ def leave_one_subject_out(
             missing_class.append((held_out, absent))
 
         model = build_model()
-        window = max(1, int(getattr(model, "window", 1)))
-        model.fit(_matrix(x_tr, train_df, window), y_tr)
-        pred = [str(p) for p in model.predict(_matrix(x_te, test_df, window))]
+        model.fit(x_tr.to_numpy(dtype=float), y_tr)
+        pred = [str(p) for p in model.predict(x_te.to_numpy(dtype=float))]
         truth = [str(t) for t in y_te]
 
         per_subject[held_out] = float(np.mean([t == p for t, p in zip(truth, pred, strict=True)]))

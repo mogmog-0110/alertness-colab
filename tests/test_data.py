@@ -103,7 +103,6 @@ def test_temporal_features_do_not_cross_clip_boundary():
 
 def test_temporal_features_over_biosignal_nan_do_not_break_build_xy():
     # 生体信号(hr_bpm)が大半欠損でも、時系列特徴を build_xy に通せば NaN は残らない。
-    # 「生体信号を混ぜると時系列特徴で SVM が落ちる」不具合の回帰テスト。
     df = _clip("a", [1.0, 0.9, 0.8, 0.7], [70, np.nan, np.nan, 72])
     out, feats = add_temporal_features(df, ["ear_norm", "hr_bpm"], window=3)
     x, _, _, _ = build_xy(out, feats, "label_stress_eda", "subject", ["hr_bpm"])
