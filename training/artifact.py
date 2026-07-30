@@ -31,8 +31,8 @@ def save_bundle(
             "classes": {axis: list(values) for axis, values in classes.items()},
             # 学習で安静中心化したか。推論側は同じ中心化を通す必要があるので印を残す。
             "rest_centered": bool(rest_centered),
-            # 段階を束ねて学習したか（空なら4段階）。束ねた model.pkl は予測ラベルが
-            # calm/elevated 等になるので、アプリで動かすには段階→Level の対応付けが要る。
+            # 段階を束ねて学習したか（空なら4段階）。束ねた model.pkl の予測ラベル
+            # (calm/elevated 等) はアプリ側が Level へ写せる（ml_based の _LEVEL_BY_NAME）。
             "label_collapse": str(label_collapse),
         },
         path,
