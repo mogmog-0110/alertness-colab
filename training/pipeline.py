@@ -18,7 +18,15 @@ import pandas as pd
 
 from .artifact import save_bundle
 from .config import TrainConfig
-from .data import build_xy, filter_context, load_frames
+from .data import (
+    add_temporal_features,
+    build_xy,
+    filter_context,
+    labeled_rows,
+    load_frames,
+    rest_center,
+)
+from .labels import COLLAPSE_SCHEMES, collapse_series, scheme_order
 from .metrics import scorecard
 from .splits import split_indices
 
@@ -33,23 +41,37 @@ def _rows_for_axis(df: pd.DataFrame, cfg: TrainConfig, target: str) -> pd.DataFr
 def _train_one(
     df: pd.DataFrame, cfg: TrainConfig, target: str, build_model: Callable[[], object]
 ) -> tuple[object, dict, dict]:
+    if cfg.rest_basis:
+        # 束ねる前の元ラベル(none)で安静基準を取ってから中心化する。
+        df = rest_center(df, cfg.features, cfg.group, target, cfg.rest_basis)
+    # 時系列特徴は中心化の後に足す（安静基準は元の特徴で取る）。build_xy に通すので
+    # 生体信号由来の NaN は 0 で埋まる。空なら features のまま。
+    df, features = add_temporal_features(df, cfg.features, cfg.temporal_window)
     x, y, groups, cols = build_xy(
-        df, cfg.features, target, cfg.group, cfg.optional_features
+        df, features, target, cfg.group, cfg.optional_features
     )
+    y = collapse_series(y, cfg.label_collapse)  # 段階を束ねる（空なら素通し）
+    negative = COLLAPSE_SCHEMES.get(cfg.label_collapse, {}).get("none", "none")
     train_idx, test_idx = split_indices(x, y, groups, cfg.test_size, cfg.seed)
 
     # 学習も推論も numpy 配列で渡す。DataFrame で学習すると列名がモデルに焼き付き、
     # 列名を持たないアプリ側の推論で警告が出る。並び順の取り決めは model.pkl の
     # features（build_xy の戻り値）1つに絞る。
     matrix = x.to_numpy(dtype=float)
+
     model = build_model()
     model.fit(matrix[train_idx], y.iloc[train_idx])
 
     y_true = list(y.iloc[test_idx])
     y_pred = list(model.predict(matrix[test_idx]))
     labels = sorted(set(y_true) | set(y_pred))
-    score = scorecard(y_true, y_pred, labels, negative_label="none")
-    return model, score, {"train": len(train_idx), "test": len(test_idx), "features": cols}
+    order = scheme_order(cfg.label_collapse)
+    score = scorecard(y_true, y_pred, labels, negative_label=negative, stages=order)
+    return (
+        model,
+        score,
+        {"train": len(train_idx), "test": len(test_idx), "features": cols},
+    )
 
 
 def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
@@ -63,8 +85,10 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         if target not in df.columns:
             continue
         df_axis = _rows_for_axis(df, cfg, target)
-        if df_axis.empty:
-            continue  # この用途のこの軸にはデータが無い
+        if labeled_rows(df_axis, target).empty:
+            # 列はあるが中身が全部未アノテ、という形で来ることが多い。軸を1つしか持たない
+            # データセット（UBFC-Phys はストレスだけ）では他の3軸がこれになる。
+            continue
         model, score, info = _train_one(df_axis, cfg, target, build_model)
         models[target] = model
         scores[target] = score
@@ -75,12 +99,14 @@ def run_training(cfg: TrainConfig, build_model: Callable[[], object]) -> dict:
         raise ValueError("学習できる軸がありません（ターゲット列が無い / 用途に該当データ無し）。")
 
     classes = {axis: list(getattr(m, "classes_", [])) for axis, m in models.items()}
-    save_bundle(cfg.out_path, models, features, classes)
+    save_bundle(cfg.out_path, models, features, classes, bool(cfg.rest_basis), cfg.label_collapse)
 
     return {
         "scores": scores,
         "features": features,
         "counts": counts,
         "context": cfg.context,
+        "rest_centered": bool(cfg.rest_basis),
+        "label_collapse": cfg.label_collapse,
         "artifact": cfg.out_path,
     }

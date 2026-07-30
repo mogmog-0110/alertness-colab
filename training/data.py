@@ -16,7 +16,7 @@ from collections.abc import Sequence
 
 import pandas as pd
 
-from .config import PRESENT_SUFFIX
+from .config import CLIP_COLUMN, PRESENT_SUFFIX
 
 
 def load_frames(data_dir: str) -> pd.DataFrame:
@@ -33,6 +33,64 @@ def filter_context(df: pd.DataFrame, context: str) -> pd.DataFrame:
     return df[df["context"].astype(str).str.strip() == context]
 
 
+def labeled_rows(df: pd.DataFrame, label: str) -> pd.DataFrame:
+    """その軸のラベルが付いている行だけを返す。列が無ければ空。
+
+    未アノテは「空文字」と「欠損」の両方で来る。ライブ収録は空文字を書き、取り込みは
+    その軸を持たない区間で列ごと空になるので、CSV に読み戻すと欠損になる。片方だけ
+    落とすと、軸を1つしか持たないデータセット（UBFC-Phys のストレスだけ、など）で
+    他の軸に未アノテ行が残る。それを astype(str) すると欠損のまま、あるいは "nan" と
+    いう文字列になり、前者は学習器が NaN で落ち、後者は "nan" という段階を覚えてしまう。
+    """
+    if label not in df.columns:
+        return df.iloc[0:0]
+    values = df[label]
+    return df[values.notna() & (values.astype(str).str.strip() != "")]
+
+
+def add_temporal_features(
+    df: pd.DataFrame,
+    features: Sequence[str],
+    window: int,
+    clip_col: str = CLIP_COLUMN,
+    stats: Sequence[str] = ("mean", "std"),
+) -> tuple[pd.DataFrame, list[str]]:
+    """各特徴に、クリップ内の時間窓の統計量を列として足す。拡張後の特徴量列名も返す。
+
+    眠気・ストレスの手がかりは本質的に時系列量（PERCLOS＝閉眼の割合、瞬きの頻度、心拍の
+    上昇傾向）なので、1フレームだけ見るより窓の統計を渡すと、フラットなモデル（SVM 等）でも
+    時間情報を使える。窓を丸ごと渡さず統計に畳んで1行に足すので、推論も軽い。
+
+    生体信号の列（hr_bpm 等）は大半のフレームで欠損する。窓内に値があればそれで統計を取り
+    （min_periods）、全欠損の窓だけ NaN を残す。この NaN は後段の build_xy が 0 で埋めるので、
+    時系列特徴も build_xy に通して学習器へ NaN を渡さないようにする。
+
+    窓はクリップ（session_id）の境界を跨がない。跨ぐと別の録画の値が混ざる。
+    """
+    if window <= 1:
+        return df, list(features)
+    present = [c for c in features if c in df.columns]
+    keys = df[clip_col] if clip_col in df.columns else pd.Series(0, index=df.index)
+    numeric = df[present].apply(pd.to_numeric, errors="coerce")
+    grouped = numeric.groupby(keys, sort=False)
+
+    added = [df]
+    new_features = list(features)
+    for stat in stats:
+        if stat == "mean":
+            rolled = grouped.transform(lambda s: s.rolling(window, min_periods=1).mean())
+        elif stat == "std":
+            rolled = grouped.transform(lambda s: s.rolling(window, min_periods=2).std())
+        elif stat == "delta":
+            rolled = grouped.transform(lambda s, w=window: s - s.shift(w - 1))
+        else:
+            raise ValueError(f"未知の時系列統計 '{stat}'。mean/std/delta のいずれか。")
+        rolled = rolled.rename(columns={c: f"{c}__{stat}{window}" for c in present})
+        added.append(rolled)
+        new_features.extend(rolled.columns)
+    return pd.concat(added, axis=1), new_features
+
+
 def build_xy(
     df: pd.DataFrame,
     features: Sequence[str],
@@ -43,9 +101,9 @@ def build_xy(
     if label not in df.columns:
         raise KeyError(f"ラベル列 '{label}' がCSVにありません。")
 
-    labeled = df[df[label].astype(str).str.strip() != ""].copy()
+    labeled = labeled_rows(df, label).copy()
     if labeled.empty:
-        raise ValueError("ラベル付きの行が1件もありません。")
+        raise ValueError(f"'{label}' のラベルが付いた行が1件もありません。")
 
     missing = [c for c in features if c not in labeled.columns]
     if missing:
@@ -61,3 +119,31 @@ def build_xy(
     y = labeled[label].astype(str)
     groups = labeled[group].astype(str) if group in labeled.columns else None
     return x, y, groups, list(x.columns)
+
+
+def rest_center(
+    df: pd.DataFrame, cols: Sequence[str], group: str, label: str, basis: str
+) -> pd.DataFrame:
+    """各特徴量を、その被験者の安静時の値からの差にする（個人差の吸収）。
+
+    ストレスや眠気の絶対値には大きな個人差がある（安静時心拍が 58bpm の人と 103bpm の人、
+    もともと眉間にしわがある人とない人）。同じしきい値を全員に当てると、被験者をまたいだ
+    途端に精度が崩れる。そこで各被験者について label==basis（=安静。ストレスなら none）の
+    行の中央値を引き、「その人の平常からどれだけ離れたか」に揃える。
+
+    これは推論側の安静キャリブレーションと同じ意味（起動時の安静姿勢を基準に相対化する）。
+    テスト被験者も自分の安静行で中心化するが、リークではない: 実運用でも各人がキャリブする。
+    basis の行を持たない被験者・列はそのまま（引くものが無いので中心化しない）。
+    """
+    if group not in df.columns or label not in df.columns:
+        return df
+    present = [c for c in cols if c in df.columns]
+    out = df.copy()
+    numeric = out[present].apply(pd.to_numeric, errors="coerce")
+    for _, rows in out.groupby(group):
+        rest = rows[rows[label].astype(str).str.strip() == basis]
+        if rest.empty:
+            continue
+        baseline = numeric.loc[rest.index].median()
+        out.loc[rows.index, present] = numeric.loc[rows.index] - baseline
+    return out

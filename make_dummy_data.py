@@ -1,9 +1,12 @@
 """仮のデータセット（合成特徴量CSV）を生成する。
 
-まだ実データが無い段階で、学習の配線を通しで確認するためのもの。アプリの特徴量CSVと
-同じ列を持ち、4軸（drowsiness / distraction / concentration / stress）それぞれで
-段階(none/low/medium/high)ごとに特徴量の分布をずらしてある。中身は乱数なので精度そのものに
-意味はない。
+まだ実データが無い段階で、学習の配線を通しで確認するためのもの。4軸（drowsiness /
+distraction / concentration / stress）それぞれで段階(none/low/medium/high)ごとに特徴量の
+分布をずらしてある。中身は乱数なので精度そのものに意味はない。
+
+列は training/config.py の DEFAULT_FEATURES から導出する。ここで独自に列を持つと、
+学習側が特徴量を増やしたときに追随できず、ノートブックが「特徴量列がCSVにありません」で
+落ちる。分布に意味を持たせるのは下の _CENTER に書いた列だけで、残りは中立値を置く。
 
 rPPG 由来の列（hr_bpm / rppg_quality / hrv_rmssd）は実運用でも大半のフレームで欠ける
 （信号品質のしきい値を通らない）ので、ここでも意図的に欠損させる。欠損の扱いまで含めて
@@ -17,26 +20,10 @@ from pathlib import Path
 
 import numpy as np
 
-# アプリが記録する特徴量の列（training/config.py の DEFAULT_FEATURES と揃える）。
-_GEOMETRY = ("ear_norm", "mar_rel", "pitch_rel", "yaw_rel", "gaze_off")
-_BLINK = ("jawOpen", "eyeBlinkLeft", "eyeBlinkRight")
-_ACTION_UNITS = (
-    "browDownLeft",
-    "browDownRight",
-    "browInnerUp",
-    "eyeSquintLeft",
-    "eyeSquintRight",
-    "mouthPressLeft",
-    "mouthPressRight",
-    "mouthFrownLeft",
-    "mouthFrownRight",
-    "cheekSquintLeft",
-    "cheekSquintRight",
-)
-_RPPG = ("hr_bpm", "rppg_quality", "hrv_rmssd")
-_FEATURES = _GEOMETRY + _BLINK + _ACTION_UNITS + _RPPG
+from training.config import DEFAULT_FEATURES, DEFAULT_TARGETS, OPTIONAL_FEATURES
 
-_AXES = ("drowsiness", "distraction", "concentration", "stress")
+_FEATURES = tuple(DEFAULT_FEATURES)
+_AXES = tuple(t.removeprefix("label_") for t in DEFAULT_TARGETS)
 _FIELDS = (
     ["session_id", "subject", "timestamp", "face_present"]
     + list(_FEATURES)
@@ -46,43 +33,47 @@ _FIELDS = (
     + ["context"]
 )
 
-_LEVELS = ["none", "low", "medium", "high"]
-_SPREAD = {
-    "ear_norm": 0.06,
-    "mar_rel": 0.03,
-    "pitch_rel": 3.0,
-    "yaw_rel": 4.0,
-    "gaze_off": 0.02,
-    "jawOpen": 0.05,
-    "eyeBlinkLeft": 0.05,
-    "eyeBlinkRight": 0.05,
-    "hr_bpm": 2.5,
-    "rppg_quality": 0.08,
-    "hrv_rmssd": 6.0,
-}
-_AU_SPREAD = 0.04
+_LEVELS = ("none", "low", "medium", "high")
 _RPPG_PRESENT = 0.2  # rPPG の値が出るフレームの割合（実測に合わせている）
 
-# 何も起きていないときの中立値。段階ごとにここからずらす。
+# 0..1 に収まらない列。角度・bpm・比率など。これ以外は blendshape なので 0..1 に丸める。
+_UNBOUNDED = frozenset({"ear_norm", "mar_rel", "pitch_rel", "yaw_rel", "hr_bpm"})
+
+# 何も起きていないときの中立値。ここに無い列は blendshape（0..1）とみなす。
+_DEFAULT_NEUTRAL = 0.1
 _NEUTRAL = {
     "ear_norm": 1.0,
     "mar_rel": 0.02,
     "pitch_rel": 0.0,
     "yaw_rel": 0.0,
     "gaze_off": 0.01,
-    "jawOpen": 0.08,
-    "eyeBlinkLeft": 0.1,
-    "eyeBlinkRight": 0.1,
+    "gaze_off_y": 0.01,
     "hr_bpm": 68.0,
     "rppg_quality": 0.7,
-    "hrv_rmssd": 45.0,
-    **dict.fromkeys(_ACTION_UNITS, 0.1),
+}
+
+# 列ごとのばらつき。ここに無い列は blendshape なのでまとめて小さめにする。
+_DEFAULT_SPREAD = 0.04
+_SPREAD = {
+    "ear_norm": 0.06,
+    "mar_rel": 0.03,
+    "pitch_rel": 3.0,
+    "yaw_rel": 4.0,
+    "gaze_off": 0.02,
+    "gaze_off_y": 0.02,
+    "jawOpen": 0.05,
+    "eyeBlinkLeft": 0.05,
+    "eyeBlinkRight": 0.05,
+    "hr_bpm": 2.5,
+    "rppg_quality": 0.08,
 }
 
 
 def _center(axis: str, k: int) -> dict:
-    """軸と段階から、その状態らしい特徴量の中心値を作る。"""
-    center = dict(_NEUTRAL)
+    """軸と段階から、その状態らしい特徴量の中心値を作る。k は段階(0..3)。"""
+    center = dict.fromkeys(_FEATURES, _DEFAULT_NEUTRAL)
+    center.update({name: value for name, value in _NEUTRAL.items() if name in center})
+
     if axis == "drowsiness":
         # 目が閉じ、あくびが増え、うつむく。
         center["ear_norm"] = 1.0 - 0.22 * k
@@ -91,32 +82,36 @@ def _center(axis: str, k: int) -> dict:
         center["pitch_rel"] = 5.0 * k
         center["eyeBlinkLeft"] = center["eyeBlinkRight"] = 0.1 + 0.2 * k
     elif axis == "distraction":
-        # 視線が外れ、横を向く。
+        # 視線が外れ、横を向く。手元を見下ろす動きは視線の縦成分に出る。
         center["yaw_rel"] = 12.0 * k
         center["gaze_off"] = 0.01 + 0.10 * k
+        center["gaze_off_y"] = 0.01 + 0.06 * k
+        center["eyeLookDownLeft"] = center["eyeLookDownRight"] = 0.1 + 0.2 * k
     elif axis == "concentration":
         # 段階が上がるほど「集中している」＝視線が載り頭部が安定する。
         center["gaze_off"] = 0.06 - 0.016 * k
+        center["gaze_off_y"] = 0.04 - 0.010 * k
         center["yaw_rel"] = 12.0 - 3.5 * k
     elif axis == "stress":
-        # 心拍が上がり HRV が下がる。眉とまぶたが緊張する（AU4/AU7）。
+        # 心拍が上がる。眉とまぶたが緊張する（AU4/AU7）。
         center["hr_bpm"] = 68.0 + 7.0 * k
-        center["hrv_rmssd"] = 45.0 - 8.0 * k
         for name in ("browDownLeft", "browDownRight", "eyeSquintLeft", "eyeSquintRight"):
             center[name] = 0.1 + 0.12 * k
     return center
 
 
 def _noisy(center: dict, rng: np.random.Generator) -> dict:
-    values = {k: float(rng.normal(v, _SPREAD.get(k, _AU_SPREAD))) for k, v in center.items()}
-    for name in ("ear_norm", "gaze_off", "hr_bpm", "rppg_quality", "hrv_rmssd"):
-        values[name] = max(0.0, values[name])
-    for name in _BLINK + _ACTION_UNITS + ("rppg_quality",):
-        values[name] = min(1.0, max(0.0, values[name]))
+    values = {k: float(rng.normal(v, _SPREAD.get(k, _DEFAULT_SPREAD))) for k, v in center.items()}
+    for name in values:
+        if name in _UNBOUNDED:
+            values[name] = max(0.0, values[name]) if name != "pitch_rel" else values[name]
+        else:
+            values[name] = min(1.0, max(0.0, values[name]))
     # rPPG は大半のフレームで欠ける。欠損は空文字（CSV上の空欄）で表す。
     if rng.random() > _RPPG_PRESENT:
-        for name in _RPPG:
-            values[name] = None
+        for name in OPTIONAL_FEATURES:
+            if name in values:
+                values[name] = None
     return values
 
 
