@@ -9,7 +9,8 @@ build() は軸（眠気・よそ見）ごとに呼ばれるので、毎回「新
 """
 
 
-def build():
+def build(**params):
     # 例: from sklearn.ensemble import RandomForestClassifier
     #     return RandomForestClassifier(n_estimators=200, random_state=0)
+    # チューニング対応モデルは、作成したモデルへ model.set_params(**params) を適用する。
     raise NotImplementedError("build() を実装してください。")

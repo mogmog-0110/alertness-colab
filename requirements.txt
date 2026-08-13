@@ -3,3 +3,4 @@ scikit-learn==1.9.0  # 本体(alertness-recognition)の .[ml] と揃える。mod
 lightgbm==4.6.0
 joblib
 numpy
+optuna

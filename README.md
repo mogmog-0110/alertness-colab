@@ -27,7 +27,8 @@ pip install -r requirements.txt
 ## 使い方
 
 `train.ipynb` を Colab（またはローカルの Jupyter）で開き、セルを上から順に実行する。
-コマンドラインは使わない。差し替えるのはノート内の `ALGO` と `DATA_DIR` の2箇所だけ。
+コマンドラインは使わない。主に差し替えるのはノート内の `ALGO` と `DATA_DIR`。
+必要なら `TUNING` でハイパーパラメータ探索も有効にできる。
 
 ### 0. 動画 → CSV（前段。本体repo側）
 
@@ -92,12 +93,51 @@ ALGO = 'dummy'   # → algorithms/dummy.py が使われる
 # algorithms/rf.py の例
 from sklearn.ensemble import RandomForestClassifier
 
-def build():
-    return RandomForestClassifier(n_estimators=200, random_state=0)
+def build(**params):
+    model = RandomForestClassifier(n_estimators=200, random_state=0)
+    model.set_params(**params)
+    return model
 ```
 
 `build()` は軸（眠気・よそ見）ごとに呼ばれるので、毎回新しいインスタンスを返すこと。
 1ファイルずつ独立して足せるので、同じファイルを取り合わずに分担できる。
+
+### ハイパーパラメータをチューニングする（任意）
+
+ノートの `TUNING` に戦略名を指定すると、通常学習の前にターゲット軸ごとの探索を行う。
+
+```python
+TUNING = 'grid'    # ''（探索なし）/ 'grid' / 'optuna'
+N_TRIALS = 50      # Optuna の試行数。grid では使わない
+```
+
+探索では、通常学習が評価に使う外側テストデータを隔離したまま、外側訓練データだけを
+`StratifiedGroupKFold` で被験者単位に分割する。同一被験者のフレームが内側の学習・検証へ
+混在しない。評価指標は macro-F1。必要な被験者数や各クラスを持つ被験者数が不足すると、
+通常のフレーム単位CVへ切り替えず明示エラーになる。
+
+モデルごとの探索空間は `tuning/モデル名.py` から自動選択される。新しいモデルを対応させる
+場合は `tuning/_template.py` を同名ファイルへコピーし、使う戦略に応じてグリッド候補
+`GRID` またはOptuna用の `suggest(trial)` を定義する。両方を使うモデルだけ両方を定義すれば
+よい。モデル側の `build(**params)` でも `set_params(**params)` を適用できるようにする。
+設定ファイルに選択戦略の定義がなければ、その戦略の実装方法を示すエラーになる。`grid` と
+`optuna` 以外を指定した場合は、未想定の戦略としてエラーになる。
+
+Pythonから個別に呼ぶ場合、探索結果をそのまま通常学習へ渡せる。
+
+```python
+from training.tuning import run_tuning
+
+tuned = run_tuning(cfg, ALGO, strategy='optuna', n_trials=50)
+result = run_training(
+    cfg,
+    lambda **params: algorithms.get(ALGO, **params),
+    tuning_result=tuned,
+    algorithm=ALGO,
+)
+```
+
+軸ごとの最良パラメータ、内側CVスコア、戦略は `model.pkl` にも記録される。
 
 ### 用途(context)で分ける（任意）
 
@@ -158,6 +198,9 @@ algorithms/           1ファイル=1アルゴリズム（差し替え口）
   __init__.py         名前 → build() を呼ぶローダ
   _template.py        新規アルゴリズムのひな形（コピー元）
   dummy.py            配線確認用（多数派クラスを返すだけ）
+tuning/               モデル別の探索空間（algorithms/ と同名で対応）
+  _template.py        新規チューニング設定のひな形
+  svm.py / lgbm.py    同梱モデルのグリッド・Optuna設定
 training/
   config.py           特徴量列・ターゲット列など
   data.py             CSV読み込み → X / y / groups
@@ -165,6 +208,7 @@ training/
   metrics.py          採点（本体 evaluation/metrics と同じ定義）
   artifact.py         model.pkl の保存/読み込み（特徴量列も同梱）
   pipeline.py         読み込み→学習→採点→保存の一連
+  tuning.py           外側テストを隔離した被験者単位の探索
 ```
 
 データ・モデルは `.gitignore` 済み（顔由来の特徴量CSVは個人データ、`*.pkl` は生成物）。

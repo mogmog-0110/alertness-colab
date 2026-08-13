@@ -3,5 +3,12 @@
 from sklearn.dummy import DummyClassifier
 
 
-def build():
-    return DummyClassifier(strategy="most_frequent")
+def build(**params):
+    model = DummyClassifier(strategy="most_frequent")
+    if params:
+        """
+        ハイパーパラメータチューニングに対応するため、
+        paramsが空でない場合はset_paramsを呼ぶ
+        """
+        model.set_params(**params)
+    return model

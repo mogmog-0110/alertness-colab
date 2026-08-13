@@ -20,17 +20,9 @@ EAR がある閾値を下回ると急に「眠気: high」になる、といっ�
 ## class_weight="balanced"
 平常時（none）が多数派になるのはほぼ確実なので、不均衡対策として指定する。
 
-## ハイパーパラメータ（C, gamma）を固定値にしている理由
-training/pipeline.py の _train_one() は model.fit(X, y) しか呼ばず、被験者ID（groups）
-を渡してくれない。そのため build() の中で GridSearchCV(cv=StratifiedGroupKFold(...))
-のようなグループ考慮のチューニングを安全に組み込めない（非グループの
-StratifiedKFold で代用すると、同じ被験者のフレームが学習・検証の両方に混ざり、
-精度を過大評価する形でリークする）。
-
-そのため、C・gamma のチューニングはこのリポジトリの外（別スクリプトやノート）で
-実データを使い、StratifiedGroupKFold で被験者単位に区切ったグリッドサーチを行い、
-その結果をここに定数として反映する運用を想定している。下の SEARCH_SPACE / チューニ
-ング手順のコメントを参照。
+## ハイパーパラメータ
+通常学習では下の暫定値を使う。チューニング時は tuning/svm.py の探索空間から選ばれた
+Pipeline パラメータ（svc__C など）が build() に渡され、この既定値を上書きする。
 
 build() は軸ごとに呼ばれるので、毎回新しいインスタンスを返す。
 """
@@ -45,8 +37,8 @@ C = 4.0
 GAMMA = "scale"
 
 
-def build():
-    return Pipeline(
+def build(**params):
+    model = Pipeline(
         [
             ("scaler", RobustScaler()),
             (
@@ -63,28 +55,6 @@ def build():
             ),
         ]
     )
-
-
-# ---------------------------------------------------------------------------
-# オフラインでのハイパーパラメータ探索の例（このリポジトリのノートからは呼ばない）。
-# 実データが揃ったら、被験者IDを groups として渡し、下記のように別途実行して
-# 良かった C / GAMMA を上の定数に反映する運用を想定。
-# ---------------------------------------------------------------------------
-def _tune_offline(x, y, groups):
-    """例: python標準の実行ではなく、必要になったときに手元で呼ぶための参考実装。"""
-    from sklearn.model_selection import GridSearchCV, StratifiedGroupKFold
-
-    pipeline = Pipeline(
-        [
-            ("scaler", RobustScaler()),
-            ("svc", SVC(kernel="rbf", class_weight="balanced", random_state=0)),
-        ]
-    )
-    param_grid = {
-        "svc__C": [0.5, 1, 2, 4, 8, 16],
-        "svc__gamma": ["scale", 0.01, 0.05, 0.1, 0.5],
-    }
-    cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=0)
-    search = GridSearchCV(pipeline, param_grid, cv=cv, scoring="f1_macro", n_jobs=-1)
-    search.fit(x, y, groups=groups)
-    return search.best_params_, search.best_score_
+    if params:
+        model.set_params(**params)
+    return model
