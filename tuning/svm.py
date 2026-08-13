@@ -7,6 +7,13 @@ GRID = {
     "svc__gamma": ["scale", 0.01, 0.05, 0.1, 0.5],
 }
 
+# Optunaが通常の提案を始める前に評価する、既知の良さそうな候補。
+# キーは suggest() 内の trial.suggest_*() の第1引数と一致させる。
+# OPTUNA_ENQUEUED_TRIALS = [
+#     {"C": 4.0, "gamma_mode": "scale"},
+#     {"C": 8.0, "gamma_mode": "numeric", "gamma": 0.05},
+# ]
+
 
 def suggest(trial) -> dict:
     gamma_mode = trial.suggest_categorical("gamma_mode", ["scale", "numeric"])

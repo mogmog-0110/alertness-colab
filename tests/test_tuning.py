@@ -134,6 +134,42 @@ def test_optuna_search_returns_model_params(tmp_path, monkeypatch):
     assert result["strategy"] == "optuna"
     assert set(axis["best_params"]) == {"svc__C", "svc__gamma"}
     assert axis["trial_count"] == 2
+    assert axis["enqueued_trial_count"] == 2
+
+
+def test_optuna_enqueued_trials_are_optional(tmp_path, monkeypatch):
+    pytest.importorskip("optuna")
+    cfg = _write_tuning_csv(tmp_path)
+    config = tuning_configs.get("svm")
+    monkeypatch.setattr(config, "N_SPLITS", 2)
+    monkeypatch.delattr(config, "OPTUNA_ENQUEUED_TRIALS")
+
+    result = run_tuning(cfg, "svm", "optuna", n_trials=1)
+
+    axis = result["targets"]["label_stress"]
+    assert axis["trial_count"] == 1
+    assert axis["enqueued_trial_count"] == 0
+
+
+def test_optuna_requires_enough_trials_for_all_enqueued_candidates(tmp_path, monkeypatch):
+    pytest.importorskip("optuna")
+    cfg = _write_tuning_csv(tmp_path)
+    config = tuning_configs.get("svm")
+    monkeypatch.setattr(config, "N_SPLITS", 2)
+
+    with pytest.raises(ValueError, match="全候補を評価.*n_trials"):
+        run_tuning(cfg, "svm", "optuna", n_trials=1)
+
+
+def test_optuna_rejects_non_mapping_enqueued_candidate(tmp_path, monkeypatch):
+    pytest.importorskip("optuna")
+    cfg = _write_tuning_csv(tmp_path)
+    config = tuning_configs.get("svm")
+    monkeypatch.setattr(config, "N_SPLITS", 2)
+    monkeypatch.setattr(config, "OPTUNA_ENQUEUED_TRIALS", [{"C": 4.0}, "bad"])
+
+    with pytest.raises(TypeError, match=r"OPTUNA_ENQUEUED_TRIALS\[1\].*辞書"):
+        run_tuning(cfg, "svm", "optuna", n_trials=2)
 
 
 def test_tuning_uses_only_outer_training_rows(tmp_path, monkeypatch):

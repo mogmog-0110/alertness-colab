@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -69,7 +69,7 @@ def _grid_search(algorithm: str, config, x, y, groups, cv) -> tuple[dict, float,
 
 def _optuna_search(
     algorithm: str, config, x, y, groups, cv, n_trials: int, seed: int
-) -> tuple[dict, float, int]:
+) -> tuple[dict, float, int, int]:
     import optuna
     from sklearn.model_selection import cross_val_score
 
@@ -98,11 +98,26 @@ def _optuna_search(
     study = optuna.create_study(
         direction="maximize", sampler=optuna.samplers.TPESampler(seed=seed)
     )
+    initial_trials = getattr(config, "OPTUNA_ENQUEUED_TRIALS", ())
+    if isinstance(initial_trials, (str, bytes)) or not isinstance(initial_trials, Sequence):
+        raise TypeError("OPTUNA_ENQUEUED_TRIALS はパラメータ辞書のリストにしてください。")
+    if len(initial_trials) > n_trials:
+        raise ValueError(
+            f"OPTUNA_ENQUEUED_TRIALS が{len(initial_trials)}件ありますが、n_trials={n_trials}です。"
+            " 全候補を評価できるよう n_trials を初期候補数以上にしてください。"
+        )
+    for index, params in enumerate(initial_trials):
+        if not isinstance(params, Mapping):
+            raise TypeError(
+                f"OPTUNA_ENQUEUED_TRIALS[{index}] はパラメータ辞書にしてください。"
+            )
+        study.enqueue_trial(dict(params))
     study.optimize(objective, n_trials=n_trials, show_progress_bar=False)
     return (
         dict(study.best_trial.user_attrs["model_params"]),
         float(study.best_value),
         len(study.trials),
+        len(initial_trials),
     )
 
 
@@ -146,7 +161,7 @@ def run_tuning(
                 algorithm, config, x_train, y_train, groups_train, cv
             )
         else:
-            params, score, trial_count = _optuna_search(
+            params, score, trial_count, enqueued_count = _optuna_search(
                 algorithm,
                 config,
                 x_train,
@@ -161,6 +176,8 @@ def run_tuning(
             "best_score": score,
             "trial_count": trial_count,
         }
+        if strategy == "optuna":
+            targets[target]["enqueued_trial_count"] = enqueued_count
 
     if not targets:
         raise ValueError("チューニングできる軸がありません（ラベル付きデータがありません）。")

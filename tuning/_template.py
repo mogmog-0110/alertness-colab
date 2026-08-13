@@ -14,6 +14,13 @@ N_SPLITS = 5
 # }
 
 # Optunaを使う場合:
+# 任意: 良さそうな候補を複数登録できる。キーは下の trial.suggest_*() の名前に合わせる。
+# n_trials はこの候補数以上にする（候補も総試行数に含まれる）。
+# OPTUNA_ENQUEUED_TRIALS = [
+#     {"n_estimators": 200},
+#     {"n_estimators": 300},
+# ]
+#
 # def suggest(trial) -> dict:
 #     return {
 #         "n_estimators": trial.suggest_int("n_estimators", 100, 300, step=50),

@@ -10,6 +10,28 @@ GRID = {
     "lambda_l2": [0.0, 0.1],
 }
 
+# Optunaが通常の提案を始める前に評価する、既知の良さそうな候補。
+# OPTUNA_ENQUEUED_TRIALS = [
+#     {
+#         "n_estimators": 300,
+#         "learning_rate": 0.1,
+#         "num_leaves": 31,
+#         "max_depth": 8,
+#         "min_child_samples": 20,
+#         "lambda_l1": 1e-8,
+#         "lambda_l2": 1e-8,
+#     },
+#     {
+#         "n_estimators": 500,
+#         "learning_rate": 0.03,
+#         "num_leaves": 63,
+#         "max_depth": 10,
+#         "min_child_samples": 30,
+#         "lambda_l1": 0.1,
+#         "lambda_l2": 0.1,
+#     },
+# ]
+
 
 def suggest(trial) -> dict:
     return {
